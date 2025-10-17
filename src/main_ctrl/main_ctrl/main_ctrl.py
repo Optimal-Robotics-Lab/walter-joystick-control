@@ -5,7 +5,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile
 from sensor_msgs.msg import Joy
 
-from interfaces.msg import (
+from walter_msgs.msg import (
     Command, MotorCommand, WheelMotorCommand,
 )
 
@@ -16,17 +16,19 @@ import numpy as np
 class JoyControl(Node):
     def __init__(self):
         super().__init__('joy_control_node')
+        # Control Rate:
+        self.control_rate_s = 0.01 # 100 Hz
 
         # Safety variables
         self.safety_on = True
         self.prev_start_button = 0
 
         # Knee Control variables
-        self.max_knee_vel = 5.0  # Max knee velocity
+        self.max_knee_vel = 0.2 * self.control_rate_s
 
         # Hip Control variables
         self.des_hip_splay = 0.0
-        self.max_hip_vel = 0.5
+        self.max_hip_vel = 0.2 * self.control_rate_s
         self.max_hip_angle = np.pi / 4  # 45 degrees
         self.min_hip_angle = -np.pi / 4  # -45 degrees
 
@@ -73,7 +75,7 @@ class JoyControl(Node):
             qos_profile
         )
 
-        self.command_timer = self.create_timer(0.05, self.command_callback)
+        self.command_timer = self.create_timer(self.control_rate_s, callback=self.command_callback)
 
     def joy_callback(self, msg):
         # Process joystick input
@@ -92,12 +94,12 @@ class JoyControl(Node):
             if "knee" in motor:
                 # Knee Control:
                 self.left_knee_position += np.clip(
-                    self.max_knee_vel * (self.right_stick_vertical + self.right_stick_horizontal),
+                    self.max_knee_vel * (-self.right_stick_vertical + self.right_stick_horizontal),
                     -self.max_knee_vel,
                     self.max_knee_vel,
                 )
                 self.right_knee_position += np.clip(
-                    self.max_knee_vel * (self.right_stick_vertical - self.right_stick_horizontal),
+                    self.max_knee_vel * (self.right_stick_vertical + self.right_stick_horizontal),
                     -self.max_knee_vel,
                     self.max_knee_vel,
                 )
@@ -116,12 +118,12 @@ class JoyControl(Node):
 
         # Wheel Control:
         left_wheel_duty_cycle = np.clip(
-            self.max_duty_cycle * (self.left_stick_vertical + self.left_stick_horizontal),
+            self.max_duty_cycle * (-self.left_stick_vertical + self.left_stick_horizontal),
             -self.max_duty_cycle,
             self.max_duty_cycle,
         )
         right_wheel_duty_cycle = np.clip(
-            self.max_duty_cycle * (self.left_stick_vertical - self.left_stick_horizontal),
+            self.max_duty_cycle * (self.left_stick_vertical + self.left_stick_horizontal),
             -self.max_duty_cycle,
             self.max_duty_cycle,
         )
@@ -138,7 +140,10 @@ class JoyControl(Node):
                 else:
                     motor_command.position_setpoint = self.left_knee_position
             elif "hip" in motor_command.name:
-                motor_command.position_setpoint = self.hip_position
+                if ("front_right" in motor_command.name) or ("rear_left" in motor_command.name):
+                    motor_command.position_setpoint = -self.hip_position
+                else:
+                    motor_command.position_setpoint = self.hip_position
 
         # Wheel Control:
         command.wheel_commands.velocity_setpoint = [
